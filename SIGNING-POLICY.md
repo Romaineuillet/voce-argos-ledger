@@ -22,23 +22,38 @@
 - The public key file must be committed to this repository and referenced by fingerprint in all verdict artifacts.
 - No private key material, seed, or encrypted keystore may ever be published.
 
-## 3. Payload Signing Protocol
+## 3. Verifier Contract
 
-- The exact **JSON payload bytes** (canonicalized, UTF-8 encoded, no trailing whitespace) must be signed with **Ed25519**.
-- The signature encoding must be **base64url** (RFC 4648 §5, no padding).
-- The payload must include the following mandatory fields:
+### 3.1 Envelope
 
-| Field | Description |
-|-------|-------------|
-| `verdict` | The verdict string (e.g. `PASS`, `FAIL`, `NOT PROVISIONED`) |
-| `repository` | Full repository slug (`Romaineuillet/voce-argos-ledger`) |
-| `headSha` | The exact commit SHA being attested |
-| `timestamp` | ISO 8601 UTC timestamp of signing |
-| `expiry` | ISO 8601 UTC timestamp; **maximum 24 hours** from `timestamp` |
-| `nonce` | Unique random value (≥ 128 bits entropy) for replay prevention |
-| `ci_evidence_digests` | Array of independent CI evidence digests (SHA-256) |
-| `public_key_fingerprint` | Fingerprint of the signing public key |
-| `revocation_status` | Current revocation state of the signing key |
+The signed envelope is a JSON object with exactly two fields:
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `payload` | string | The exact UTF-8 JSON bytes to be verified. The signer signs these bytes directly. |
+| `signature` | string | Ed25519 signature over the payload bytes, encoded as **unpadded base64url** (RFC 4648 §5, no padding). |
+
+### 3.2 Payload Schema
+
+The payload JSON must conform to the following schema:
+
+| Field | Type | Constraint |
+|-------|------|------------|
+| `schema` | string | Must be exactly `"voce-argos-release-v1"`. |
+| `repository` | string | Must be exactly `"voceassociation/github"`. |
+| `pr` | integer | The **pull request number** (e.g. `152`). This is the PR number, **NOT** a user ID. |
+| `headSha` | string | Exactly **40 lowercase hex** characters — the commit SHA being attested. |
+| `baseSha` | string | Exactly **40 lowercase hex** characters — the base commit SHA. |
+| `scope` | string | Must be exactly `"durable-rotation-release"`. |
+| `verdict` | string | `"PASS"` **only** when authorizing release; any other value indicates non-authorization. |
+| `anomalies` | array | Must be an **empty array** `[]`. |
+| `ci` | array | Array of **distinct** objects `{runId, conclusion, artifactSha256}` where `conclusion` is `"success"` and `artifactSha256` is **64 lowercase hex** characters. Must match **independently computed expected CI evidence exactly**. |
+| `evidence` | array | **Nonempty** array of GitHub HTTPS URLs. |
+| `nonce` | string | **32–64 lowercase hex** characters (cryptographically random). |
+| `issuedAt` | string | UTC ISO 8601 timestamp. |
+| `expiresAt` | string | UTC ISO 8601 timestamp; **maximum validity 24 hours** from `issuedAt`. |
+
+> **Important:** `public_key_fingerprint` and `revocation_status` are **NOT** fields in the payload. They are obtained from the **protected trust configuration** at verification time, not self-attested by the signer.
 
 ## 4. Verdict Artifact Storage
 
@@ -46,25 +61,28 @@
   ```
   verdicts/152/{headSha}.json
   ```
- where `152` is the repository owner's user ID and `headSha` is the full commit SHA.
+  where `152` is the **pull request number** (NOT a user ID) and `{headSha}` is the 40-character lowercase hex commit SHA.
+- The verdict file must be committed to an **independently pinned immutable ledger commit**.
 - Once committed, verdict files must never be force-pushed over or amended. Corrections require a new commit with an updated verdict and revocation of the prior verdict.
 
 ## 5. Independent CI Evidence
 
-- Each verdict payload must include **independent CI evidence digests** — SHA-256 hashes of the CI job output artifacts, computed independently of the signing process.
-- These digests must be verifiable against the CI provider's own artifact store.
+- Each verdict payload must include **independent CI evidence** — an array of distinct objects `{runId, conclusion, artifactSha256}` where `conclusion` is `"success"` and `artifactSha256` is a 64-character lowercase hex SHA-256 digest.
+- These must match **independently computed expected CI evidence exactly**.
+- The `evidence` field must contain **nonempty GitHub HTTPS URLs**.
 - The signing custodian must not have access to or control over the CI evidence generation pipeline.
 
 ## 6. Nonce and Replay Prevention
 
-- Every verdict payload must include a unique `nonce` (cryptographically random, ≥ 128 bits).
-- Nonces must be recorded in the verdict file to prevent replay attacks.
-- A verdict with a previously used nonce is invalid.
+- Every verdict payload must include a unique `nonce` (32–64 lowercase hex characters, cryptographically random).
+- **Nonce consumption must be implemented by the protected runner.** This is **not currently implemented** and must not be claimed as already working.
+- Nonces must be recorded by the protected runner to prevent replay attacks.
+- A verdict with a previously consumed nonce is invalid.
 
 ## 7. Validity Period
 
-- Every verdict has a **maximum validity period of 24 hours** from the signing timestamp.
-- The `expiry` field must be set to no more than 24 hours after `timestamp`.
+- Every verdict has a **maximum validity period of 24 hours** from `issuedAt`.
+- The `expiresAt` field must be set to no more than 24 hours after `issuedAt`.
 - Verdicts past their expiry must be rejected by any consumer.
 
 ## 8. Revocation
@@ -73,6 +91,7 @@
 - Revocation must be committed as a new verdict with `verdict: "REVOKED"` referencing the revoked key fingerprint.
 - All prior verdicts signed with a revoked key must be considered invalid immediately upon revocation.
 - Revocation records must themselves be signed with a current valid key.
+- Current revocation state is determined from the **protected trust configuration**, not from the self-attested payload.
 
 ## 9. Production Authorization
 
@@ -80,11 +99,11 @@
   - A **protected runner** (CI runner with hardware-backed attestation or equivalent isolation).
   - A **mandatory check** configured in the repository's branch protection rules.
 - Production deployment pipelines must verify:
-  1. The verdict signature is valid against the published public key.
+  1. The verdict signature is valid against the published public key from **protected trust configuration**.
   2. The verdict has not expired.
-  3. The nonce has not been previously used.
-  4. The key has not been revoked.
-  5. The CI evidence digests match independent verification.
+  3. The nonce has not been previously consumed by the **protected runner**.
+  4. The key has not been revoked (per **protected trust configuration**).
+  5. The CI evidence matches **independently computed expected evidence exactly**.
 
 ## 10. Current Status
 
@@ -96,6 +115,7 @@
 > - No PASS verdict exists.
 > - No protected runner is configured.
 > - No mandatory check is enforced.
+> - Nonce consumption is **not yet implemented** (must be implemented by the protected runner).
 > - This document is a protocol specification for future implementation.
 
 ---
