@@ -41,7 +41,7 @@ export async function authorize(storage,input,pin,attestor){
  must(await digest(text(verdict.payload))===t.releaseDigest);
  must(v.schema==='voce-argos-release-v1'&&v.repository==='voceassociation/github'&&v.verdict==='PASS'&&Array.isArray(v.anomalies)&&!v.anomalies.length);
  must(v.scope===t.scope&&typeof t.scope==='string'&&t.scope.length>0&&Number.isSafeInteger(v.pr)&&v.pr>0&&v.pr===t.pr);
- must(v.scope!=='durable-rotation-release'||v.pr===152);
+ must(v.scope==='durable-rotation-release'&&v.pr===152&&t.target==='voce-agent-federation');
  must(hex(v.headSha,40)&&hex(v.baseSha,40)&&v.headSha===t.headSha&&v.baseSha===t.baseSha);
  must(input.headSha===v.headSha&&input.baseSha===v.baseSha&&input.pr===v.pr&&input.target===t.target&&['github','voce-compute-trial','voce-agent-federation','voce-pqc-staging'].includes(t.target));
  must(v.scope!=='durable-rotation-release'||t.target==='voce-agent-federation');
