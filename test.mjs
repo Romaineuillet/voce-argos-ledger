@@ -36,12 +36,12 @@ const key=()=>generateKeyPairSync('ed25519');
 const pub=k=>k.publicKey.export({format:'der',type:'spki'}).toString('base64');
 function seal(k,obj){const payload=JSON.stringify(obj);return {payload,signature:sign(null,Buffer.from(payload),k.privateKey).toString('base64url')}}
 const a=key(),b=key(),now=Date.now();
-const ctx={pr:171,headSha:'a'.repeat(40),baseSha:'b'.repeat(40)};
+const ctx={pr:152,headSha:'a'.repeat(40),baseSha:'b'.repeat(40)};
 const ci=[1,2].map(runId=>({runId,conclusion:'success',artifactSha256:String(runId).repeat(64)}));
-const v={...ctx,scope:'fixture',ci,schema:'voce-argos-release-v1',repository:'voceassociation/github',verdict:'PASS',anomalies:[],nonce:'c'.repeat(32),issuedAt:new Date(now-1000).toISOString(),expiresAt:new Date(now+60000).toISOString(),evidence:['https://github.com/voceassociation/github/pull/171']};
+const v={...ctx,scope:'durable-rotation-release',ci,schema:'voce-argos-release-v1',repository:'voceassociation/github',verdict:'PASS',anomalies:[],nonce:'c'.repeat(32),issuedAt:new Date(now-1000).toISOString(),expiresAt:new Date(now+60000).toISOString(),evidence:['https://github.com/voceassociation/github/pull/152']};
 const verdict=seal(a,v);
-const request={...ctx,operation:'consume',artifact:ci[0].artifactSha256,target:'github',verdict};
-const state={...ctx,artifact:request.artifact,target:'github',ci,scope:v.scope,schema:'argos-trust-v1',fingerprint:hash(Buffer.from(pub(a),'base64')),ledger:'d'.repeat(40),releaseDigest:hash(verdict.payload),checked:now,until:now+60000,enabled:true,epoch:1,revokedNonces:[]};
+const request={...ctx,operation:'consume',artifact:ci[0].artifactSha256,target:'voce-agent-federation',verdict};
+const state={...ctx,artifact:request.artifact,target:'voce-agent-federation',ci,scope:v.scope,schema:'argos-trust-v1',fingerprint:hash(Buffer.from(pub(a),'base64')),ledger:'d'.repeat(40),releaseDigest:hash(verdict.payload),checked:now,until:now+60000,enabled:true,epoch:1,revokedNonces:[]};
 const check=(s={},r={})=>authorize(storage,{...request,trust:seal(b,{...state,...s}),...r},pub(a),pub(b));
 assert.equal(await check({until:now}),false);
 assert.equal(await check({},{verdict:seal(b,v)}),false);
