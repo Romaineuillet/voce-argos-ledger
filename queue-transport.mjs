@@ -53,22 +53,65 @@ export function claimRequest(storage,r,now=Date.now()){
   });
 }
 // Queue account intentionally is VOCE, never ARGOS. Token has Queues-only scope on VOCE.
-// Independent broker polls requests and sends advisory receipts; it never accepts an arbitrary URL.
+// Cloudflare HTTP pull returns JSON message bodies as RFC 4648 base64, not objects.
+const object=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
+const leaseId=x=>typeof x==='string'&&x.length>0&&x.length<=1024&&/^[!-~]+$/.test(x);
+const decoder=()=>new TextDecoder('utf-8',{fatal:true,ignoreBOM:true});
+const envelopeShape=e=>keys(e,'payload,signature')&&typeof e.payload==='string'&&typeof e.signature==='string'&&/^[A-Za-z0-9_-]{86}$/.test(e.signature)&&enc.encode(JSON.stringify(e)).length<=MAX_BYTES;
+const MAX_API_BYTES=128000;
+async function boundedJson(resp){
+  must(resp.ok&&resp.body&&typeof resp.body.getReader==='function');
+  const reader=resp.body.getReader(), chunks=[];
+  let size=0;
+  try{
+    for(;;){const {done,value}=await reader.read();if(done)break;
+      must(value instanceof Uint8Array);size+=value.length;must(size<=MAX_API_BYTES);chunks.push(value);
+    }
+  }catch(e){try{await reader.cancel()}catch{}throw e}finally{reader.releaseLock()}
+  const bytes=new Uint8Array(size);let offset=0;
+  for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.length}
+  return JSON.parse(decoder().decode(bytes));
+}
+function decodeMessage(m){
+  must(object(m)&&leaseId(m.lease_id)&&object(m.metadata)&&Object.hasOwn(m.metadata,'CF-Content-Type')&&m.metadata['CF-Content-Type']==='json'&&typeof m.body==='string');
+  const b=m.body;
+  must(b.length>0&&b.length<=4*Math.ceil(MAX_BYTES/3)&&/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(b));
+  const raw=atob(b);must(btoa(raw)===b&&raw.length<=MAX_BYTES);
+  const json=decoder().decode(Uint8Array.from(raw,c=>c.charCodeAt(0)));
+  const envelope=JSON.parse(json);
+  must(envelopeShape(envelope)&&JSON.stringify(envelope)===json);
+  return {lease:m.lease_id,envelope};
+}
 export function queueClient({account,requestQueue,responseQueue,token,fetcher=fetch}){
   must(account==='3dbe18eeba621a992dd5b3b2a9e2a5dc'&&hex(requestQueue,32)&&hex(responseQueue,32)&&requestQueue!==responseQueue&&typeof token==='string'&&token.length>0);
   async function call(q,action,body){
     const raw=JSON.stringify(body);
     must(enc.encode(raw).length<=MAX_BYTES);
     const resp=await fetcher('https://api.cloudflare.com/client/v4/accounts/'+account+'/queues/'+q+'/messages'+action,{method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+token},body:raw,redirect:'error',signal:AbortSignal.timeout(10000)});
-    must(resp.ok);
-    const result=await resp.json();
-    must(result.success===true);
+    const result=await boundedJson(resp);
+    must(object(result)&&result.success===true&&(!Object.hasOwn(result,'errors')||(Array.isArray(result.errors)&&result.errors.length===0))&&object(result.result));
     return result.result;
   }
+  async function pull(q){
+    const r=await call(q,'/pull',{batch_size:1,visibility_timeout_ms:60000});
+    must(Array.isArray(r.messages)&&r.messages.length<=1);
+    return r.messages.length===0?null:decodeMessage(r.messages[0]);
+  }
+  async function ack(q,lease){
+    must(leaseId(lease));const r=await call(q,'/ack',{acks:[{lease_id:lease}],retries:[]});
+    must(r.ackCount===1&&r.retryCount===0&&(!Object.hasOwn(r,'warnings')||(object(r.warnings)&&Object.keys(r.warnings).length===0)));
+    return true;
+  }
+  async function push(q,envelope){
+    must(envelopeShape(envelope));await call(q,'',{body:envelope,content_type:'json'});return true;
+  }
   return {
-    pull:()=>call(requestQueue,'/pull',{batch_size:1,visibility_timeout_ms:60000}),
-    ack:lease=>{must(typeof lease==='string'&&lease.length>0&&lease.length<=1024);return call(requestQueue,'/ack',{acks:[{lease_id:lease}],retries:[]})},
-    reply:envelope=>call(responseQueue,'',{body:envelope})
+    pushRequest:envelope=>push(requestQueue,envelope),
+    pull:()=>pull(requestQueue),
+    ack:lease=>ack(requestQueue,lease),
+    reply:envelope=>push(responseQueue,envelope),
+    pullReceipt:()=>pull(responseQueue),
+    ackReceipt:lease=>ack(responseQueue,lease)
   };
 }
 // No automatic retry after a reservation. If transport or signing fails, the request
