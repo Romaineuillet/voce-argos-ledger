@@ -113,3 +113,6 @@ assert.equal((await Promise.all(Array.from({length:16},()=>check171()))).filter(
 assert.equal(await check171(),false);
 db.close();
 console.log('PASS PR171 exact SHA, target and dual-signed artifact; negative scope, target, SHA, operation, missing proofs and replay');
+
+// Run isolated transport regressions in the existing mandatory CI.
+await import('./queue-test.mjs');
