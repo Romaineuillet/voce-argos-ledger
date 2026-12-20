@@ -54,3 +54,30 @@ assert.equal(await check({epoch:3},{operation:'verify'}),false);
 assert.equal(sql.exec('SELECT count(*) AS n FROM retired').toArray()[0].n,1);
 db.close();
 console.log('PASS two independent signatures, artifact checks, epoch rollback, retirement, 1/16 consumed');
+
+// Explicit fail-closed regression vectors, using ephemeral test keys only.
+db=new DatabaseSync(':memory:');schema(sql);
+const trust=seal(b,state);
+const valid={...request,trust};
+assert.equal(config.preview_urls,false);
+assert.equal(Object.hasOwn(config,'routes'),false);
+assert.equal(await authorize(storage,valid,pub(a),undefined),false);
+assert.equal(await authorize(storage,valid,pub(a),pub(a)),false);
+for(const mutation of [
+  {verdict:undefined},
+  {trust:undefined},
+  {verdict:{...verdict,signature:undefined}},
+  {trust:{...trust,signature:undefined}},
+  {verdict:{...verdict,payload:verdict.payload+' '}},
+  {trust:seal(a,state)},
+  {artifact:'f'.repeat(64)},
+  {target:'github'},
+  {pr:171},
+  {baseSha:'e'.repeat(40)},
+  {operation:'deploy'}
+])assert.equal(await authorize(storage,{...valid,...mutation},pub(a),pub(b)),false);
+assert.equal(await authorize(storage,{...valid,operation:'verify'},pub(a),pub(b)),true);
+assert.equal(await authorize(storage,valid,pub(a),pub(b)),true);
+assert.equal(await authorize(storage,valid,pub(a),pub(b)),false);
+db.close();
+console.log('PASS explicit fail-closed vectors: missing/invalid signatures, unavailable attestor, changed artifact, scope, PR, base, operation, replay; private configuration');
