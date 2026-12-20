@@ -121,3 +121,14 @@ The payload JSON must conform to the following schema:
 ---
 
 *This document is committed as part of the VOCE ARGOS governance framework. It contains no secrets, no private keys, and no production authorization.*
+
+
+## 11. Proposed release-specific amendment (pending independent approval)
+
+This amendment does not issue a PASS verdict. The existing published offline custodian public key remains pinned (SHA-256 SPKI DER fingerprint: 819deea2db70ddf58efa9e15b07b746299f2b1916c7c906dd4be6583800b783c). Its private-key custody and the independent online attestor identity have not been verified. The historical NOT PROVISIONED statements above do not describe the existence of this public key or the candidate SQLite implementation; operational provisioning remains NOT VERIFIED.
+
+- PR 152 retains exactly the existing durable-rotation-release scope for voce-agent-federation.
+- PR 171 may be evaluated only under mcp-excellence-predictive-intelligence for the web Worker github, head 0f89de22c1e2cabbd96b746ee9c23d89d542aeee, base d7a5be47cb9424c27e443e773205d1ead2e52e3c. Any new head or base requires a reviewed policy update. No clinical, patient data, provider activation, federation or compute deployment, or rollback is implied by this scope.
+- For PR 171 the offline verdict additionally requires target and artifact (64 lowercase hex SHA-256); both must equal the independently signed trust snapshot and the actual protected caller's target and artifact. Store verdicts under verdicts/171/{headSha}.json in an independently pinned immutable ledger commit. A pending candidate is not evidence of integration or readiness.
+- The separately approved independent online attestor signs argos-trust-v1, verifies the exact current PR refs and full diff, immutable ledger commit, CI artifacts and digest, revocations, epoch and freshness independently. Never sign a caller-provided digest blindly. Its distinct Ed25519 SPKI must be approved out of band before configuration. No private signing material belongs in the Worker or GitHub.
+- Authorization is consume-once; verify is non-consuming and is not permission to deploy. No production release is allowed until a protected independent caller checks the actual artifact, consumes a valid authorization and controls the sole deployment credential. Rollback requires a separate policy and authorization; otherwise deny. ARGOS HOLD remains in force.
