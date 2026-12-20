@@ -7,7 +7,7 @@ import {requestEnvelope,receiptEnvelope,transportSchema,claimRequest,queueClient
 const a=generateKeyPairSync('ed25519'),b=generateKeyPairSync('ed25519');
 const pub=k=>k.publicKey.export({type:'spki',format:'der'}).toString('base64');
 const seal=(k,p)=>{const payload=JSON.stringify(p);return {payload,signature:sign(null,Buffer.from(payload),k.privateKey).toString('base64url')}};
-const now=Date.now(), p={schema:'argos-queue-request-v1',audience:'voce-argos-independent',id:'a'.repeat(64),issued:now-100,expires:now+60000,input:{operation:'verify',pr:171,headSha:'a'.repeat(40),baseSha:'b'.repeat(40),target:'github',artifact:'c'.repeat(64),verdict:{},trust:{}}};
+const now=Date.now(), p={schema:'argos-queue-request-v1',audience:'voce-argos-independent',id:'a'.repeat(64),issued:now-100,expires:now+60000,input:{operation:'verify',pr:171,headSha:'a'.repeat(40),baseSha:'b'.repeat(40),mergeSha:'e'.repeat(40),environment:'production',action:'DEPLOY',targetVersionId:null,target:'github',artifact:'c'.repeat(64),verdict:{},trust:{}}};
 const env=seal(a,p),r=await requestEnvelope(env,pub(a));
 for(const v of [{...p,audience:'other'},{...p,expires:now-1},{...p,issued:now+1},{...p,input:{...p.input,operation:'consume'}},{...p,input:{...p.input,target:'voce-compute-trial'}}])await assert.rejects(requestEnvelope(seal(a,v),pub(a),now));
 await assert.rejects(requestEnvelope(env,pub(b)));

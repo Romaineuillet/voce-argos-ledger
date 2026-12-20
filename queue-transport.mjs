@@ -25,7 +25,7 @@ export async function requestEnvelope(e,key,now=Date.now()){
   must(keys(p,'schema,audience,id,issued,expires,input')&&p.schema==='argos-queue-request-v1'&&p.audience==='voce-argos-independent'&&hex(p.id,64));
   fresh(p,now);
   const i=p.input;
-  must(keys(i,'operation,pr,headSha,baseSha,target,artifact,verdict,trust')&&i.operation==='verify'&&Number.isSafeInteger(i.pr)&&hex(i.headSha,40)&&hex(i.baseSha,40)&&hex(i.artifact,64));
+  must(keys(i,'operation,pr,headSha,baseSha,mergeSha,target,artifact,environment,action,targetVersionId,verdict,trust')&&i.operation==='verify'&&Number.isSafeInteger(i.pr)&&hex(i.headSha,40)&&hex(i.baseSha,40)&&hex(i.mergeSha,40)&&hex(i.artifact,64)&&i.environment==='production'&&i.action==='DEPLOY'&&i.targetVersionId===null);
   must((i.pr===152&&i.target==='voce-agent-federation')||(i.pr===171&&i.target==='github'));
   return {id:p.id,requestDigest:await digest(e.payload),expires:p.expires,input:i};
 }

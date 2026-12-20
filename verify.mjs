@@ -13,7 +13,9 @@ async function open(envelope,spki){
  must(btoa(String.fromCharCode(...sig)).replaceAll('+','-').replaceAll('/','_').slice(0,-2)===signature);
  const key=await crypto.subtle.importKey('spki',bytes(spki),'Ed25519',false,['verify']);
  must(await crypto.subtle.verify('Ed25519',key,sig,text(payload)));
- return JSON.parse(payload);
+ const parsed=JSON.parse(payload);
+ must(JSON.stringify(parsed)===payload); // reject ambiguous/duplicate JSON fields
+ return parsed;
 }
 export async function authorize(storage,input,pin,attestor){
  try{
@@ -40,10 +42,17 @@ export async function authorize(storage,input,pin,attestor){
  const v=await open(verdict,pin);
  must(await digest(text(verdict.payload))===t.releaseDigest);
  must(v.schema==='voce-argos-release-v1'&&v.repository==='voceassociation/github'&&v.verdict==='PASS'&&Array.isArray(v.anomalies)&&!v.anomalies.length);
+ // Release contract: both signatures and the independently measured publisher
+ // input must agree on every execution-specific field. Rollback has no approved
+ // immutable-version policy yet; reject it instead of accepting extra fields.
+ const fields=['headSha','baseSha','mergeSha','target','artifact','environment','action','targetVersionId'];
+ must(fields.every(k=>Object.hasOwn(v,k)&&Object.hasOwn(t,k)&&Object.hasOwn(input,k)&&v[k]===t[k]&&v[k]===input[k]));
+ must(hex(v.mergeSha,40)&&hex(v.artifact,64)&&v.environment==='production'&&
+      v.action==='DEPLOY'&&v.targetVersionId===null);
  must(v.scope===t.scope&&typeof t.scope==='string'&&t.scope.length>0&&Number.isSafeInteger(v.pr)&&v.pr>0&&v.pr===t.pr); // Explicit release allowlist. PR 171 is restricted to its reviewed candidate and web Worker.
  const legacy=v.scope==='durable-rotation-release'&&v.pr===152&&t.target==='voce-agent-federation';
  const mcp=v.scope==='mcp-excellence-predictive-intelligence'&&v.pr===171&&t.target==='github'&&
-   v.headSha==='0f89de22c1e2cabbd96b746ee9c23d89d542aeee'&&v.baseSha==='d7a5be47cb9424c27e443e773205d1ead2e52e3c'&&
+   v.headSha==='f8312cdded0a5a4fdfc684983cd8d3e126a2e834'&&v.baseSha==='54c34d3b4c67319f74d7debe0a6dca85f615fb94'&&
    v.target===t.target&&hex(v.artifact,64)&&v.artifact===t.artifact;
  must(legacy||mcp);
  must(hex(v.headSha,40)&&hex(v.baseSha,40)&&v.headSha===t.headSha&&v.baseSha===t.baseSha);

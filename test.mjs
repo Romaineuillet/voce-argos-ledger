@@ -36,9 +36,9 @@ const key=()=>generateKeyPairSync('ed25519');
 const pub=k=>k.publicKey.export({format:'der',type:'spki'}).toString('base64');
 function seal(k,obj){const payload=JSON.stringify(obj);return {payload,signature:sign(null,Buffer.from(payload),k.privateKey).toString('base64url')}}
 const a=key(),b=key(),now=Date.now();
-const ctx={pr:152,headSha:'a'.repeat(40),baseSha:'b'.repeat(40)};
+const ctx={pr:152,headSha:'a'.repeat(40),baseSha:'b'.repeat(40),mergeSha:'9'.repeat(40),environment:'production',action:'DEPLOY',targetVersionId:null};
 const ci=[1,2].map(runId=>({runId,conclusion:'success',artifactSha256:String(runId).repeat(64)}));
-const v={...ctx,scope:'durable-rotation-release',ci,schema:'voce-argos-release-v1',repository:'voceassociation/github',verdict:'PASS',anomalies:[],nonce:'c'.repeat(32),issuedAt:new Date(now-1000).toISOString(),expiresAt:new Date(now+60000).toISOString(),evidence:['https://github.com/voceassociation/github/pull/152']};
+const v={...ctx,target:'voce-agent-federation',artifact:ci[0].artifactSha256,scope:'durable-rotation-release',ci,schema:'voce-argos-release-v1',repository:'voceassociation/github',verdict:'PASS',anomalies:[],nonce:'c'.repeat(32),issuedAt:new Date(now-1000).toISOString(),expiresAt:new Date(now+60000).toISOString(),evidence:['https://github.com/voceassociation/github/pull/152']};
 const verdict=seal(a,v);
 const request={...ctx,operation:'consume',artifact:ci[0].artifactSha256,target:'voce-agent-federation',verdict};
 const state={...ctx,artifact:request.artifact,target:'voce-agent-federation',ci,scope:v.scope,schema:'argos-trust-v1',fingerprint:hash(Buffer.from(pub(a),'base64')),ledger:'d'.repeat(40),releaseDigest:hash(verdict.payload),checked:now,until:now+60000,enabled:true,epoch:1,revokedNonces:[]};
@@ -59,6 +59,14 @@ console.log('PASS two independent signatures, artifact checks, epoch rollback, r
 db=new DatabaseSync(':memory:');schema(sql);
 const trust=seal(b,state);
 const valid={...request,trust};
+// Real signatures over deliberately ambiguous JSON must still be rejected.
+const rawSeal=(k,payload)=>({payload,signature:sign(null,Buffer.from(payload),k.privateKey).toString('base64url')});
+const duplicateVerdict=rawSeal(a,'{"verdict":"FAIL",'+verdict.payload.slice(1));
+assert.equal(await authorize(storage,{...valid,verdict:duplicateVerdict,trust:seal(b,{...state,releaseDigest:hash(duplicateVerdict.payload)})},pub(a),pub(b)),false);
+db.close();db=new DatabaseSync(':memory:');schema(sql);
+const duplicateTrust=rawSeal(b,'{"enabled":false,'+trust.payload.slice(1));
+assert.equal(await authorize(storage,{...valid,trust:duplicateTrust},pub(a),pub(b)),false);
+
 assert.equal(config.preview_urls,false);
 assert.equal(Object.hasOwn(config,'routes'),false);
 assert.equal(await authorize(storage,valid,pub(a),undefined),false);
@@ -84,7 +92,7 @@ console.log('PASS explicit fail-closed vectors: missing/invalid signatures, unav
 
 // PR 171: exact candidate, scoped target and artifact signed by BOTH roles.
 db=new DatabaseSync(':memory:');schema(sql);
-const c171={pr:171,headSha:'0f89de22c1e2cabbd96b746ee9c23d89d542aeee',baseSha:'d7a5be47cb9424c27e443e773205d1ead2e52e3c'};
+const c171={...ctx,pr:171,headSha:'f8312cdded0a5a4fdfc684983cd8d3e126a2e834',baseSha:'54c34d3b4c67319f74d7debe0a6dca85f615fb94'};
 const v171={...v,...c171,scope:'mcp-excellence-predictive-intelligence',target:'github',artifact:ci[0].artifactSha256,nonce:'d'.repeat(32),evidence:['https://github.com/voceassociation/github/pull/171']};
 const check171=(vc={},tc={},rc={})=>{
   const sv=seal(a,{...v171,...vc});
@@ -94,6 +102,7 @@ const check171=(vc={},tc={},rc={})=>{
 // Every test gets a fresh DB so a watermark conflict cannot mask scope failures.
 const fresh=()=>{db.close();db=new DatabaseSync(':memory:');schema(sql)};
 for(const [vc,tc,rc] of [
+  [{headSha:'0f89de22c1e2cabbd96b746ee9c23d89d542aeee',baseSha:'d7a5be47cb9424c27e443e773205d1ead2e52e3c'},{headSha:'0f89de22c1e2cabbd96b746ee9c23d89d542aeee',baseSha:'d7a5be47cb9424c27e443e773205d1ead2e52e3c'},{headSha:'0f89de22c1e2cabbd96b746ee9c23d89d542aeee',baseSha:'d7a5be47cb9424c27e443e773205d1ead2e52e3c'}],
   [{scope:'durable-rotation-release'},{scope:'durable-rotation-release'},{}],
   [{headSha:'e'.repeat(40)},{headSha:'e'.repeat(40)},{headSha:'e'.repeat(40)}],
   [{baseSha:'e'.repeat(40)},{baseSha:'e'.repeat(40)},{baseSha:'e'.repeat(40)}],
@@ -102,6 +111,13 @@ for(const [vc,tc,rc] of [
   [{artifact:undefined},{},{}],
   [{artifact:ci[1].artifactSha256},{},{}],
   [{},{artifact:ci[1].artifactSha256},{artifact:ci[1].artifactSha256}],
+  [{mergeSha:'e'.repeat(40)},{},{}],
+  [{},{mergeSha:'e'.repeat(40)},{}],
+  [{},{},{mergeSha:'e'.repeat(40)}],
+  [{action:'ROLLBACK'},{action:'ROLLBACK'},{action:'ROLLBACK'}],
+  [{environment:'preview'},{environment:'preview'},{environment:'preview'}],
+  [{targetVersionId:'version'},{targetVersionId:'version'},{targetVersionId:'version'}],
+  [{action:undefined},{},{}],
   [{},{},{pr:152}],
   [{},{},{operation:'rollback'}],
   [{},{},{trust:undefined}],
