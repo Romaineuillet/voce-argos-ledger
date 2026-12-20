@@ -81,3 +81,35 @@ assert.equal(await authorize(storage,valid,pub(a),pub(b)),true);
 assert.equal(await authorize(storage,valid,pub(a),pub(b)),false);
 db.close();
 console.log('PASS explicit fail-closed vectors: missing/invalid signatures, unavailable attestor, changed artifact, scope, PR, base, operation, replay; private configuration');
+
+// PR 171: exact candidate, scoped target and artifact signed by BOTH roles.
+db=new DatabaseSync(':memory:');schema(sql);
+const c171={pr:171,headSha:'0f89de22c1e2cabbd96b746ee9c23d89d542aeee',baseSha:'d7a5be47cb9424c27e443e773205d1ead2e52e3c'};
+const v171={...v,...c171,scope:'mcp-excellence-predictive-intelligence',target:'github',artifact:ci[0].artifactSha256,nonce:'d'.repeat(32),evidence:['https://github.com/voceassociation/github/pull/171']};
+const check171=(vc={},tc={},rc={})=>{
+  const sv=seal(a,{...v171,...vc});
+  const st=seal(b,{...state,...c171,scope:v171.scope,target:v171.target,artifact:v171.artifact,releaseDigest:hash(sv.payload),...tc});
+  return authorize(storage,{...c171,target:v171.target,artifact:v171.artifact,operation:'consume',verdict:sv,trust:st,...rc},pub(a),pub(b));
+};
+// Every test gets a fresh DB so a watermark conflict cannot mask scope failures.
+const fresh=()=>{db.close();db=new DatabaseSync(':memory:');schema(sql)};
+for(const [vc,tc,rc] of [
+  [{scope:'durable-rotation-release'},{scope:'durable-rotation-release'},{}],
+  [{headSha:'e'.repeat(40)},{headSha:'e'.repeat(40)},{headSha:'e'.repeat(40)}],
+  [{baseSha:'e'.repeat(40)},{baseSha:'e'.repeat(40)},{baseSha:'e'.repeat(40)}],
+  [{target:'voce-agent-federation'},{target:'voce-agent-federation'},{target:'voce-agent-federation'}],
+  [{target:undefined},{},{}],
+  [{artifact:undefined},{},{}],
+  [{artifact:ci[1].artifactSha256},{},{}],
+  [{},{artifact:ci[1].artifactSha256},{artifact:ci[1].artifactSha256}],
+  [{},{},{pr:152}],
+  [{},{},{operation:'rollback'}],
+  [{},{},{trust:undefined}],
+  [{},{},{verdict:undefined}]
+]){fresh();assert.equal(await check171(vc,tc,rc),false)}
+fresh();
+assert.equal(await check171({}, {}, {operation:'verify'}),true);
+assert.equal((await Promise.all(Array.from({length:16},()=>check171()))).filter(Boolean).length,1);
+assert.equal(await check171(),false);
+db.close();
+console.log('PASS PR171 exact SHA, target and dual-signed artifact; negative scope, target, SHA, operation, missing proofs and replay');
