@@ -132,3 +132,24 @@ export async function processRequest({envelope,requestKey,receiptKey,storage,che
   await reply(response);
   return true;
 }
+
+// v2 consumption is separate from the advisory v1 protocol. The private
+// independent broker signs a receipt ONLY for the exact payload returned here.
+export async function processConsumeV2({envelope,requestKey,pin,attestor,storage,check}){
+  const identities=[requestKey,pin,attestor];
+  must(identities.every(k=>typeof k==='string'&&k.length>0));
+  const normalized=identities.map(k=>btoa(String.fromCharCode(...b64(k))));
+  must(new Set(normalized).size===3);
+  const p=await open(envelope,requestKey);
+  must(keys(p,'schema,audience,id,issued,expires,input')&&p.schema==='argos-consume-request-v2'&&p.audience==='voce-argos-independent'&&hex(p.id,64));
+  fresh(p,Date.now());
+  const i=p.input;
+  must(keys(i,'operation,pr,headSha,baseSha,mergeSha,target,artifact,environment,action,targetVersionId,verdict,trust')&&i.operation==='consume'&&i.pr===171&&i.target==='github'&&i.environment==='production'&&i.action==='DEPLOY'&&i.targetVersionId===null&&hex(i.headSha,40)&&hex(i.baseSha,40)&&hex(i.mergeSha,40)&&hex(i.artifact,64)&&keys(i.verdict,'payload,signature')&&keys(i.trust,'payload,signature'));
+  const r={id:p.id,requestDigest:await digest(envelope.payload),expires:p.expires};
+  if(!claimRequest(storage,r,Date.now()))return null;
+  if(Date.now()>=p.expires)return null;
+  const decision=await check(i); // only the local ReleaseStore verifier
+  must(decision===true||decision===false);
+  const issued=Date.now();must(issued>=p.issued&&issued<p.expires);
+  return {schema:'argos-consume-receipt-v2',audience:'voce-protected-publisher',id:p.id,requestDigest:r.requestDigest,decision:decision?'consumed':'denied',issued,expires:p.expires};
+}
