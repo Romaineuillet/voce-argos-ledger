@@ -52,7 +52,7 @@ export function claimRequest(storage,r,now=Date.now()){
     return true;
   });
 }
-// Queue account intentionally is VOCE, never ARGOS. Token has Queues-only scope on VOCE.
+// Isolated ARGOS account: the dedicated Queues-only credential can touch no VOCE resources.
 // Cloudflare HTTP pull returns JSON message bodies as RFC 4648 base64, not objects.
 const object=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
 const leaseId=x=>typeof x==='string'&&x.length>0&&x.length<=1024&&/^[!-~]+$/.test(x);
@@ -83,8 +83,9 @@ function decodeMessage(m){
   return {lease:m.lease_id,envelope};
 }
 export function queueClient({account,requestQueue,responseQueue,token,fetcher=fetch}){
-  must(account==='3dbe18eeba621a992dd5b3b2a9e2a5dc'&&hex(requestQueue,32)&&hex(responseQueue,32)&&requestQueue!==responseQueue&&typeof token==='string'&&token.length>0);
+  must(hex(account,32)&&hex(requestQueue,32)&&hex(responseQueue,32)&&requestQueue!==responseQueue&&typeof token==='string'&&token.length>0);
   async function call(q,action,body){
+    must(await digest(account)==='af30ed3e39d2c7dabb01437f181f91d12ad15f75687e9be0d08a9c3aad23988b');
     const raw=JSON.stringify(body);
     must(enc.encode(raw).length<=MAX_BYTES);
     const resp=await fetcher('https://api.cloudflare.com/client/v4/accounts/'+account+'/queues/'+q+'/messages'+action,{method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+token},body:raw,redirect:'error',signal:AbortSignal.timeout(10000)});
@@ -152,4 +153,33 @@ export async function processConsumeV2({envelope,requestKey,pin,attestor,storage
   must(decision===true||decision===false);
   const issued=Date.now();must(issued>=p.issued&&issued<p.expires);
   return {schema:'argos-consume-receipt-v2',audience:'voce-protected-publisher',id:p.id,requestDigest:r.requestDigest,decision:decision?'consumed':'denied',issued,expires:p.expires};
+}
+
+// Transport-only signing exception: key is distinct from the two release keys
+// and request signing key. No caller-supplied receipt, verdict, or trust signing.
+export async function nativeConsume({envelope,requestKey,pin,attestor,receiptKey,receiptPrivate,consume,reply}) {
+  const identities=[requestKey,pin,attestor,receiptKey];
+  const canonical=k=>{must(typeof k==='string');const raw=b64(k);must(btoa(String.fromCharCode(...raw))===k);return k};
+  must(new Set(identities.map(canonical)).size===4);
+  const pub=await crypto.subtle.importKey('spki',b64(receiptKey),'Ed25519',false,['verify']);
+  const key=await crypto.subtle.importKey('pkcs8',b64(canonical(receiptPrivate)),'Ed25519',false,['sign']);
+  // Validate custody/configuration before any irreversible consume.
+  const probe=enc.encode('argos-transport-receipt-key-proof-v1');
+  must(await crypto.subtle.verify('Ed25519',pub,await crypto.subtle.sign('Ed25519',key,probe),probe));
+  const request=await open(envelope,requestKey);
+  must(request.schema==='argos-consume-request-v2'&&request.audience==='voce-argos-independent');
+  fresh(request,Date.now());
+  const receipt=await consume(envelope); // private, actual ReleaseStore RPC
+  if(receipt===null)return false;
+  must(keys(receipt,'schema,audience,id,requestDigest,decision,issued,expires')&&
+       receipt.schema==='argos-consume-receipt-v2'&&receipt.audience==='voce-protected-publisher'&&
+       receipt.id===request.id&&receipt.requestDigest===await digest(envelope.payload)&&
+       ['consumed','denied'].includes(receipt.decision)&&receipt.issued>=request.issued&&receipt.expires===request.expires);
+  fresh(receipt,Date.now());
+  const payload=JSON.stringify(receipt);
+  const sig=new Uint8Array(await crypto.subtle.sign('Ed25519',key,enc.encode(payload)));
+  must(await crypto.subtle.verify('Ed25519',pub,sig,enc.encode(payload)));
+  const signature=btoa(String.fromCharCode(...sig)).replaceAll('+','-').replaceAll('/','_').replace(/=+$/,'');
+  await reply({payload,signature});
+  return true;
 }

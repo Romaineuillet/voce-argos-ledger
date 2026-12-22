@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
-import {generateKeyPairSync,sign} from 'node:crypto';
+import {generateKeyPairSync,sign,verify,createHash} from 'node:crypto';
 import {DatabaseSync} from 'node:sqlite';
 import {mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
-import {requestEnvelope,receiptEnvelope,transportSchema,claimRequest,queueClient,processRequest} from './queue-transport.mjs';
+import {requestEnvelope,receiptEnvelope,transportSchema,claimRequest,queueClient,processRequest,nativeConsume,processConsumeV2} from './queue-transport.mjs';
 const a=generateKeyPairSync('ed25519'),b=generateKeyPairSync('ed25519');
 const pub=k=>k.publicKey.export({type:'spki',format:'der'}).toString('base64');
 const seal=(k,p)=>{const payload=JSON.stringify(p);return {payload,signature:sign(null,Buffer.from(payload),k.privateKey).toString('base64url')}};
@@ -29,7 +29,7 @@ assert.equal((await receiptEnvelope(result,pub(b),await requestEnvelope(seal(a,p
 const calls=[], queues=new Map([['1'.repeat(32),[]],['2'.repeat(32),[]]]);
 const response=(result,extra={})=>new Response(JSON.stringify({success:true,result,...extra}));
 const message=(envelope,lease='lease-1')=>({body:Buffer.from(JSON.stringify(envelope)).toString('base64'),lease_id:lease,metadata:{'CF-Content-Type':'json'}});
-const c={account:'3dbe18eeba621a992dd5b3b2a9e2a5dc',requestQueue:'1'.repeat(32),responseQueue:'2'.repeat(32),token:'fixture-not-a-credential',fetcher:async (u,o)=>{
+const c={account:process.env.ARGOS_QUEUE_ACCOUNT_ID,requestQueue:'1'.repeat(32),responseQueue:'2'.repeat(32),token:'fixture-not-a-credential',fetcher:async (u,o)=>{
   const path=u.split('/'), queue=queues.get(path[8]);assert.ok(queue);
   const action=path[10]||'push',body=JSON.parse(o.body);calls.push({u,o,action,body});
   if(action==='push'){assert.equal(body.content_type,'json');queue.push(message(body.body,'lease-'+calls.length));return response({})}
@@ -38,7 +38,8 @@ const c={account:'3dbe18eeba621a992dd5b3b2a9e2a5dc',requestQueue:'1'.repeat(32),
   const i=queue.findIndex(m=>m.lease_id===body.acks[0].lease_id);if(i<0)return response({ackCount:0,retryCount:0});
   queue.splice(i,1);return response({ackCount:1,retryCount:0});
 }};
-assert.throws(()=>queueClient({...c,account:'5d00609f7d8a8766ad3683f8ffa896e7'}));
+assert.ok(c.account, 'ARGOS_QUEUE_ACCOUNT_ID must be provisioned for transport integration tests');
+await assert.rejects(queueClient({...c,account:'0'.repeat(32)}).pull());
 const q=queueClient(c);
 assert.equal(await q.pull(),null);
 const fixture=seal(a,{...p,id:'f'.repeat(64)}), rf=await requestEnvelope(fixture,pub(a));
@@ -85,3 +86,35 @@ for(let i=0;i<96;i++)assert.equal(claimRequest(storage,{...r,id:i.toString(16).p
 db.close();rmSync(dir,{recursive:true});
 console.log('PASS queues: signatures, expiry, audience, correlation, verify-only, 1/16 claim, persistence, unavailable verifier, lost response, daily cap, fixed host and account, API failure');
 console.log('PASS HTTP adapter: symmetric push/pull/ack, strict RFC4648/metadata/UTF-8/size, signature verification before ack, invalid responses and ack warnings rejected');
+
+// Real SQLite consume and two release signatures; receipt key is fixture-only.
+const {schema}=await import('./store.mjs');
+const {authorize}=await import('./verify.mjs');
+const offline=generateKeyPairSync('ed25519'), attestor=generateKeyPairSync('ed25519'), request=generateKeyPairSync('ed25519'), receiptPair=generateKeyPairSync('ed25519');
+const hash=x=>createHash('sha256').update(x).digest('hex');
+const t0=Date.now();
+const ctx={pr:171,headSha:'f8312cdded0a5a4fdfc684983cd8d3e126a2e834',baseSha:'54c34d3b4c67319f74d7debe0a6dca85f615fb94',mergeSha:'9'.repeat(40),target:'github',artifact:'1'.repeat(64),environment:'production',action:'DEPLOY',targetVersionId:null};
+const ci=[1,2].map(runId=>({runId,conclusion:'success',artifactSha256:String(runId).repeat(64)}));
+const v={...ctx,scope:'mcp-excellence-predictive-intelligence',ci,schema:'voce-argos-release-v1',repository:'voceassociation/github',verdict:'PASS',anomalies:[],nonce:'a'.repeat(32),issuedAt:new Date(t0-1000).toISOString(),expiresAt:new Date(t0+120000).toISOString(),evidence:['https://github.com/voceassociation/github/pull/171']};
+const verdict=seal(offline,v);
+const trust=seal(attestor,{...ctx,ci,scope:v.scope,schema:'argos-trust-v1',fingerprint:hash(Buffer.from(pub(offline),'base64')),ledger:'d'.repeat(40),releaseDigest:hash(verdict.payload),checked:t0,until:t0+120000,enabled:true,epoch:1,revokedNonces:[]});
+const req={schema:'argos-consume-request-v2',audience:'voce-argos-independent',id:'b'.repeat(64),issued:t0,expires:t0+100000,input:{...ctx,operation:'consume',verdict,trust}};
+db=new DatabaseSync(':memory:');schema(sql);transportSchema(sql);
+const replies=[];
+const opts={envelope:seal(request,req),requestKey:pub(request),pin:pub(offline),attestor:pub(attestor),receiptKey:pub(receiptPair),receiptPrivate:receiptPair.privateKey.export({format:'der',type:'pkcs8'}).toString('base64'),consume:e=>processConsumeV2({envelope:e,requestKey:pub(request),pin:pub(offline),attestor:pub(attestor),storage,check:i=>authorize(storage,i,pub(offline),pub(attestor))}),reply:async e=>replies.push(e)};
+await assert.rejects(nativeConsume({...opts,receiptKey:pub(offline)}));
+await assert.rejects(nativeConsume({...opts,receiptPrivate:request.privateKey.export({format:'der',type:'pkcs8'}).toString('base64')}));
+assert.equal(sql.exec('SELECT count(*) AS n FROM used').toArray()[0].n,0);
+await assert.rejects(nativeConsume({...opts,envelope:seal(attestor,req)}));
+assert.equal((await Promise.all(Array.from({length:16},()=>nativeConsume(opts)))).filter(Boolean).length,1);
+assert.equal(replies.length,1);assert.equal(JSON.parse(replies[0].payload).decision,'consumed');
+assert.ok(verify(null,Buffer.from(replies[0].payload),receiptPair.publicKey,Buffer.from(replies[0].signature,'base64url')));
+assert.ok(!verify(null,Buffer.from(replies[0].payload),offline.publicKey,Buffer.from(replies[0].signature,'base64url')));
+assert.equal(await nativeConsume(opts),false);
+const retry={...req,id:'c'.repeat(64)};
+assert.equal(await nativeConsume({...opts,envelope:seal(request,retry)}),true);
+assert.equal(JSON.parse(replies[1].payload).decision,'denied');
+await assert.rejects(nativeConsume({...opts,consume:async()=>({schema:'voce-argos-release-v1',verdict:'PASS'})}));
+assert.equal(replies.length,2);assert.equal(sql.exec('SELECT count(*) AS n FROM used').toArray()[0].n,1);
+db.close();
+console.log('PASS native transport: distinct receiptPair key, mismatched key and forged request denied before consumption, 1/16 signed receiptPair, replay, non-release signing contract');

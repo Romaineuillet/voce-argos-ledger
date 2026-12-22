@@ -1,7 +1,7 @@
 import {DurableObject,WorkerEntrypoint} from 'cloudflare:workers';
 import {schema} from './store.mjs';
 import {authorize,PIN} from './verify.mjs';
-import {transportSchema,processConsumeV2} from './queue-transport.mjs';
+import {transportSchema,processConsumeV2,nativeConsume} from './queue-transport.mjs';
 export class ReleaseStore extends DurableObject {
  constructor(ctx,env){super(ctx,env);schema(ctx.storage.sql);transportSchema(ctx.storage.sql)}
  async consumeEnvelope(envelope){
@@ -15,6 +15,22 @@ export class ReleaseStore extends DurableObject {
 }
 export default class extends WorkerEntrypoint {
  fetch(){return new Response(null,{status:403})}
+ async queue(batch){
+   if(batch.queue!=='voce-argos-requests')return;
+   for(const message of batch.messages){
+     try{
+       await nativeConsume({
+         envelope:message.body, requestKey:this.env.ARGOS_TRANSPORT_REQUEST_SPKI,
+         pin:PIN, attestor:this.env.ARGOS_ATTESTOR_SPKI,
+         receiptKey:this.env.ARGOS_TRANSPORT_RECEIPT_SPKI,
+         receiptPrivate:this.env.ARGOS_TRANSPORT_RECEIPT_PKCS8,
+         consume:e=>this.env.AUTHORITY.getByName('voce-argos-v1').consumeEnvelope(e),
+         reply:e=>this.env.RECEIPTS.send(e)
+       });
+     }catch{/* No affirmative receipt on error; never retry a possibly consumed authorization. */}
+     message.ack();
+   }
+ }
  async consumeEnvelope(envelope){
    try{return await this.env.AUTHORITY.getByName('voce-argos-v1').consumeEnvelope(envelope)}
    catch{return null}
