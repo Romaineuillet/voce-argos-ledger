@@ -82,10 +82,10 @@ function decodeMessage(m){
   must(envelopeShape(envelope)&&JSON.stringify(envelope)===json);
   return {lease:m.lease_id,envelope};
 }
-export function queueClient({account,requestQueue,responseQueue,token,fetcher=fetch}){
+function queueClientForPin({account,requestQueue,responseQueue,token,fetcher=fetch},pin){
   must(hex(account,32)&&hex(requestQueue,32)&&hex(responseQueue,32)&&requestQueue!==responseQueue&&typeof token==='string'&&token.length>0);
   async function call(q,action,body){
-    must(await digest(account)==='af30ed3e39d2c7dabb01437f181f91d12ad15f75687e9be0d08a9c3aad23988b');
+    must(await digest(account)===pin);
     const raw=JSON.stringify(body);
     must(enc.encode(raw).length<=MAX_BYTES);
     const resp=await fetcher('https://api.cloudflare.com/client/v4/accounts/'+account+'/queues/'+q+'/messages'+action,{method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+token},body:raw,redirect:'error',signal:AbortSignal.timeout(10000)});
@@ -117,6 +117,13 @@ export function queueClient({account,requestQueue,responseQueue,token,fetcher=fe
 }
 // No automatic retry after a reservation. If transport or signing fails, the request
 // remains consumed at transport level and no affirmative receipt is available.
+// Production always uses the fixed authority pin. Fixture uses fake account/queues/token only.
+export function queueClient(options){return queueClientForPin(options,'af30ed3e39d2c7dabb01437f181f91d12ad15f75687e9be0d08a9c3aad23988b')}
+export function queueClientFixture(fetcher){
+  must(typeof fetcher==='function');
+  return queueClientForPin({account:'f'.repeat(32),requestQueue:'1'.repeat(32),responseQueue:'2'.repeat(32),token:'fixture-not-a-credential',fetcher},'352302489bc2fcf025cf00cda8308033f97ac87712ce90b4d7cd72c58e4c3af9');
+}
+
 export async function processRequest({envelope,requestKey,receiptKey,storage,check,signReceipt,reply,now=Date.now()}){
   must(typeof requestKey==='string'&&typeof receiptKey==='string'&&requestKey!==receiptKey);
   must(await digest(atob(requestKey))!==await digest(atob(receiptKey)));

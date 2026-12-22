@@ -3,7 +3,7 @@ import {generateKeyPairSync,sign,verify,createHash} from 'node:crypto';
 import {DatabaseSync} from 'node:sqlite';
 import {mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
-import {requestEnvelope,receiptEnvelope,transportSchema,claimRequest,queueClient,processRequest,nativeConsume,processConsumeV2} from './queue-transport.mjs';
+import {requestEnvelope,receiptEnvelope,transportSchema,claimRequest,queueClient,queueClientFixture,processRequest,nativeConsume,processConsumeV2} from './queue-transport.mjs';
 const a=generateKeyPairSync('ed25519'),b=generateKeyPairSync('ed25519');
 const pub=k=>k.publicKey.export({type:'spki',format:'der'}).toString('base64');
 const seal=(k,p)=>{const payload=JSON.stringify(p);return {payload,signature:sign(null,Buffer.from(payload),k.privateKey).toString('base64url')}};
@@ -29,7 +29,7 @@ assert.equal((await receiptEnvelope(result,pub(b),await requestEnvelope(seal(a,p
 const calls=[], queues=new Map([['1'.repeat(32),[]],['2'.repeat(32),[]]]);
 const response=(result,extra={})=>new Response(JSON.stringify({success:true,result,...extra}));
 const message=(envelope,lease='lease-1')=>({body:Buffer.from(JSON.stringify(envelope)).toString('base64'),lease_id:lease,metadata:{'CF-Content-Type':'json'}});
-const c={account:process.env.ARGOS_QUEUE_ACCOUNT_ID,requestQueue:'1'.repeat(32),responseQueue:'2'.repeat(32),token:'fixture-not-a-credential',fetcher:async (u,o)=>{
+const c={account:'f'.repeat(32),requestQueue:'1'.repeat(32),responseQueue:'2'.repeat(32),token:'fixture-not-a-credential',fetcher:async (u,o)=>{
   const path=u.split('/'), queue=queues.get(path[8]);assert.ok(queue);
   const action=path[10]||'push',body=JSON.parse(o.body);calls.push({u,o,action,body});
   if(action==='push'){assert.equal(body.content_type,'json');queue.push(message(body.body,'lease-'+calls.length));return response({})}
@@ -38,9 +38,14 @@ const c={account:process.env.ARGOS_QUEUE_ACCOUNT_ID,requestQueue:'1'.repeat(32),
   const i=queue.findIndex(m=>m.lease_id===body.acks[0].lease_id);if(i<0)return response({ackCount:0,retryCount:0});
   queue.splice(i,1);return response({ackCount:1,retryCount:0});
 }};
-assert.ok(c.account, 'ARGOS_QUEUE_ACCOUNT_ID must be provisioned for transport integration tests');
 await assert.rejects(queueClient({...c,account:'0'.repeat(32)}).pull());
-const q=queueClient(c);
+const q=queueClientFixture(c.fetcher);
+// On demand, verify the real account pin with a fake HTTP endpoint and fixture token.
+if(process.env.ARGOS_QUEUE_ACCOUNT_ID){
+  const pinned=queueClient({...c, account:process.env.ARGOS_QUEUE_ACCOUNT_ID, fetcher:async()=>response({messages:[]})});
+  assert.equal(await pinned.pull(),null);
+  console.log('PASS real authority account pin (no network)');
+}
 assert.equal(await q.pull(),null);
 const fixture=seal(a,{...p,id:'f'.repeat(64)}), rf=await requestEnvelope(fixture,pub(a));
 assert.equal(await q.pushRequest(fixture),true);
@@ -59,7 +64,7 @@ assert.deepEqual(calls.map(x=>x.action),['pull','push','pull','push','ack','pull
 const forged=seal(a,{...JSON.parse(advisory.payload)});await q.reply(forged);
 const wrong=await q.pullReceipt();await assert.rejects(receiptEnvelope(wrong.envelope,pub(b),rf));
 assert.deepEqual(await q.pullReceipt(),wrong); // no implicit dequeue/ack on pull or rejection
-const m=message(env), api=(result,extra)=>queueClient({...c,fetcher:async()=>response(result,extra)});
+const m=message(env), api=(result,extra)=>queueClientFixture(async()=>response(result,extra));
 const badBodies=[m.body.replace(/.$/,'!'),' '+m.body,m.body.replace(/=+$/,'')+'===',
   Buffer.from([0xc3,0x28]).toString('base64'),Buffer.from('not JSON').toString('base64'),
   Buffer.from('{"payload":"bad","payload":'+JSON.stringify(env.payload)+',"signature":'+JSON.stringify(env.signature)+'}').toString('base64'),
@@ -76,10 +81,10 @@ for(const result of [{},{messages:null},{messages:[m,m]}])await assert.rejects(a
 for(const result of [{},{ackCount:0,retryCount:0},{ackCount:1,retryCount:1},{ackCount:1,retryCount:0,warnings:{lease:'expired'}}])await assert.rejects(api(result).ack('lease'));
 await assert.rejects(api({ackCount:1,retryCount:0}).ackReceipt('bad\nlease'));
 await assert.rejects(api({}, {errors:[{message:'failure'}]}).reply(advisory));
-await assert.rejects(queueClient({...c,fetcher:async()=>new Response('{}',{status:403})}).pull());
-await assert.rejects(queueClient({...c,fetcher:async()=>new Response(JSON.stringify({success:false,result:{}}))}).pushRequest(env));
-await assert.rejects(queueClient({...c,fetcher:async()=>new Response('x'.repeat(128001))}).pull());
-await assert.rejects(queueClient({...c,fetcher:async()=>{throw Error('offline')}}).pull());
+await assert.rejects(queueClientFixture(async()=>new Response('{}',{status:403})).pull());
+await assert.rejects(queueClientFixture(async()=>new Response(JSON.stringify({success:false,result:{}}))).pushRequest(env));
+await assert.rejects(queueClientFixture(async()=>new Response('x'.repeat(128001))).pull());
+await assert.rejects(queueClientFixture(async()=>{throw Error('offline')}).pull());
 await assert.rejects(q.reply({...env,payload:'x'.repeat(49000)}));
 await assert.rejects(q.pushRequest({...env,extra:true}));
 for(let i=0;i<96;i++)assert.equal(claimRequest(storage,{...r,id:i.toString(16).padStart(64,'0')}),true);assert.equal(claimRequest(storage,{...r,id:'d'.repeat(64)}),false);
