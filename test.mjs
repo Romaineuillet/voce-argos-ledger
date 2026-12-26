@@ -92,7 +92,7 @@ console.log('PASS explicit fail-closed vectors: missing/invalid signatures, unav
 
 // PR 171: exact candidate, scoped target and artifact signed by BOTH roles.
 db=new DatabaseSync(':memory:');schema(sql);
-const c171={...ctx,pr:171,headSha:'f8312cdded0a5a4fdfc684983cd8d3e126a2e834',baseSha:'54c34d3b4c67319f74d7debe0a6dca85f615fb94'};
+const c171={...ctx,pr:171,headSha:'1eec13599c7cbd72aa43a0182a2b5961282b6dff',baseSha:'89a53996f85372548bfe98e6d086382cd7e4d60c',mergeSha:'4cf975f6bcf902f0aebc4b019fbe1b52f2a8abab'};
 const v171={...v,...c171,scope:'mcp-excellence-predictive-intelligence',target:'github',artifact:ci[0].artifactSha256,nonce:'d'.repeat(32),evidence:['https://github.com/voceassociation/github/pull/171']};
 const check171=(vc={},tc={},rc={})=>{
   const sv=seal(a,{...v171,...vc});
@@ -112,6 +112,7 @@ for(const [vc,tc,rc] of [
   [{artifact:ci[1].artifactSha256},{},{}],
   [{},{artifact:ci[1].artifactSha256},{artifact:ci[1].artifactSha256}],
   [{mergeSha:'e'.repeat(40)},{},{}],
+  [{mergeSha:'e'.repeat(40)},{mergeSha:'e'.repeat(40)},{mergeSha:'e'.repeat(40)}],
   [{},{mergeSha:'e'.repeat(40)},{}],
   [{},{},{mergeSha:'e'.repeat(40)}],
   [{action:'ROLLBACK'},{action:'ROLLBACK'},{action:'ROLLBACK'}],

@@ -52,7 +52,7 @@ export async function authorize(storage,input,pin,attestor){
  must(v.scope===t.scope&&typeof t.scope==='string'&&t.scope.length>0&&Number.isSafeInteger(v.pr)&&v.pr>0&&v.pr===t.pr); // Explicit release allowlist. PR 171 is restricted to its reviewed candidate and web Worker.
  const legacy=v.scope==='durable-rotation-release'&&v.pr===152&&t.target==='voce-agent-federation';
  const mcp=v.scope==='mcp-excellence-predictive-intelligence'&&v.pr===171&&t.target==='github'&&
-   v.headSha==='f8312cdded0a5a4fdfc684983cd8d3e126a2e834'&&v.baseSha==='54c34d3b4c67319f74d7debe0a6dca85f615fb94'&&
+   v.headSha==='1eec13599c7cbd72aa43a0182a2b5961282b6dff'&&v.baseSha==='89a53996f85372548bfe98e6d086382cd7e4d60c'&&v.mergeSha==='4cf975f6bcf902f0aebc4b019fbe1b52f2a8abab'&&
    v.target===t.target&&hex(v.artifact,64)&&v.artifact===t.artifact;
  must(legacy||mcp);
  must(hex(v.headSha,40)&&hex(v.baseSha,40)&&v.headSha===t.headSha&&v.baseSha===t.baseSha);

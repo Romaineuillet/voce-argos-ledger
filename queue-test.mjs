@@ -98,7 +98,7 @@ const {authorize}=await import('./verify.mjs');
 const offline=generateKeyPairSync('ed25519'), attestor=generateKeyPairSync('ed25519'), request=generateKeyPairSync('ed25519'), receiptPair=generateKeyPairSync('ed25519');
 const hash=x=>createHash('sha256').update(x).digest('hex');
 const t0=Date.now();
-const ctx={pr:171,headSha:'f8312cdded0a5a4fdfc684983cd8d3e126a2e834',baseSha:'54c34d3b4c67319f74d7debe0a6dca85f615fb94',mergeSha:'9'.repeat(40),target:'github',artifact:'1'.repeat(64),environment:'production',action:'DEPLOY',targetVersionId:null};
+const ctx={pr:171,headSha:'1eec13599c7cbd72aa43a0182a2b5961282b6dff',baseSha:'89a53996f85372548bfe98e6d086382cd7e4d60c',mergeSha:'4cf975f6bcf902f0aebc4b019fbe1b52f2a8abab',target:'github',artifact:'1'.repeat(64),environment:'production',action:'DEPLOY',targetVersionId:null};
 const ci=[1,2].map(runId=>({runId,conclusion:'success',artifactSha256:String(runId).repeat(64)}));
 const v={...ctx,scope:'mcp-excellence-predictive-intelligence',ci,schema:'voce-argos-release-v1',repository:'voceassociation/github',verdict:'PASS',anomalies:[],nonce:'a'.repeat(32),issuedAt:new Date(t0-1000).toISOString(),expiresAt:new Date(t0+120000).toISOString(),evidence:['https://github.com/voceassociation/github/pull/171']};
 const verdict=seal(offline,v);
