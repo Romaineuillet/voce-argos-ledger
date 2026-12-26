@@ -121,3 +121,17 @@ The payload JSON must conform to the following schema:
 ---
 
 *This document is committed as part of the VOCE ARGOS governance framework. It contains no secrets, no private keys, and no production authorization.*
+
+
+## 11. Proposed release-specific amendment (pending independent approval)
+
+This amendment does not issue a PASS verdict. The existing published offline custodian public key remains pinned (SHA-256 SPKI DER fingerprint: 819deea2db70ddf58efa9e15b07b746299f2b1916c7c906dd4be6583800b783c). Its private-key custody and the independent online attestor identity have not been verified. The historical NOT PROVISIONED statements above do not describe the existence of this public key or the candidate SQLite implementation; operational provisioning remains NOT VERIFIED.
+
+- PR 152 retains exactly the existing durable-rotation-release scope for voce-agent-federation.
+- PR 171 may be evaluated only under mcp-excellence-predictive-intelligence for the web Worker github, head 1eec13599c7cbd72aa43a0182a2b5961282b6dff, base 89a53996f85372548bfe98e6d086382cd7e4d60c, merge 4cf975f6bcf902f0aebc4b019fbe1b52f2a8abab. Any new head, base or merge requires a reviewed policy update. No clinical, patient data, provider activation, federation or compute deployment, or rollback is implied by this scope.
+- For PRs 152 and 171, pending independent approval of this amended contract, both signed envelopes and the protected publisher input must match headSha, baseSha, mergeSha (40 lowercase hex), target, artifact (64 lowercase hex SHA-256), environment (production), action (DEPLOY), and targetVersionId (null). Payloads must use the exact compact JSON serialization accepted by the verifier; ambiguous or duplicate fields are rejected. Existing PR 152 target restrictions remain intact; its publisher must also be checked against the amended contract before deployment. Store verdicts under verdicts/171/{headSha}.json in an independently pinned immutable ledger commit. A pending candidate is not evidence of integration or readiness.
+- The separately approved independent online attestor signs argos-trust-v1, verifies the exact current PR refs and full diff, immutable ledger commit, CI artifacts and digest, revocations, epoch and freshness independently. Never sign a caller-provided digest blindly. Its distinct Ed25519 SPKI must be approved out of band before configuration. No private signing material belongs in the Worker or GitHub.
+- Authorization is consume-once; verify is non-consuming and is not permission to deploy. No production release is allowed until a protected independent caller checks the actual artifact, consumes a valid authorization and controls the sole deployment credential. Rollback requires a separate policy and authorization; otherwise deny. ARGOS HOLD remains in force.
+
+## 12. Transport-only receipt exception (owner authorized, pending independent review)
+The private Worker may hold a separate transport-only Ed25519 key as a secret for the native Queue handler, pinned by its distinct public SPKI. It signs only the correlated argos-consume-receipt-v2 result returned by the private ReleaseStore RPC, never a verdict or trust document. The publisher independently checks both release signatures and the exact signed receipt before activation. Release signing keys remain outside Cloudflare and GitHub. Any ambiguity, expiry, reuse, signing failure or loss of receipt fails closed.
