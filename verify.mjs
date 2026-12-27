@@ -1,4 +1,5 @@
 import {decide} from './store.mjs';
+import {sdkScopeMatches,SDK_RELEASE_PINS} from './sdk-scope.mjs';
 export const PIN='MCowBQYDK2VwAyEAu+Wcha8oTzx4cfllCDdmgin86mWUMF5xcgbgRjNC7Bg=';
 const bytes=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
 const text=s=>new TextEncoder().encode(s);
@@ -54,9 +55,11 @@ export async function authorize(storage,input,pin,attestor){
  const mcp=v.scope==='mcp-excellence-predictive-intelligence'&&v.pr===171&&t.target==='github'&&
    v.headSha==='1eec13599c7cbd72aa43a0182a2b5961282b6dff'&&v.baseSha==='89a53996f85372548bfe98e6d086382cd7e4d60c'&&v.mergeSha==='4cf975f6bcf902f0aebc4b019fbe1b52f2a8abab'&&
    v.target===t.target&&hex(v.artifact,64)&&v.artifact===t.artifact;
- must(legacy||mcp);
+ // SDK paths remain denied while reviewed, immutable actual pins are absent.
+ const sdk=sdkScopeMatches(v,t,input,SDK_RELEASE_PINS[v.pr]);
+ must(legacy||mcp||sdk);
  must(hex(v.headSha,40)&&hex(v.baseSha,40)&&v.headSha===t.headSha&&v.baseSha===t.baseSha);
- must(input.headSha===v.headSha&&input.baseSha===v.baseSha&&input.pr===v.pr&&input.target===t.target&&['github','voce-compute-trial','voce-agent-federation','voce-pqc-staging'].includes(t.target));
+ must(input.headSha===v.headSha&&input.baseSha===v.baseSha&&input.pr===v.pr&&input.target===t.target&&(sdk||['github','voce-compute-trial','voce-agent-federation','voce-pqc-staging'].includes(t.target)));
  must(v.scope!=='durable-rotation-release'||t.target==='voce-agent-federation');
  must(Array.isArray(v.evidence)&&v.evidence.length&&v.evidence.every(u=>typeof u==='string'&&u.startsWith('https://github.com/voceassociation/github/')));
  must(Array.isArray(v.ci)&&v.ci.length>=2&&JSON.stringify(v.ci)===JSON.stringify(t.ci)&&new Set(v.ci.map(c=>String(c.runId))).size===v.ci.length);
